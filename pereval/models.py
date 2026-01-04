@@ -9,7 +9,11 @@ class User(models.Model):
     otc = models.CharField(max_length=100, blank=True, null=True)
 
     def __str__(self):
-        return f"{self.fam} {self.name}"
+        return f"{self.fam} {self.name} ({self.email})"
+
+    def get_perevals(self):
+        """Все перевалы пользователя"""
+        return self.perevals.all()
 
 
 class PerevalAdded(models.Model):
@@ -44,12 +48,33 @@ class PerevalAdded(models.Model):
     def __str__(self):
         return f"{self.title} ({self.get_status_display()})"
 
+    def can_be_edited(self):
+        """Можно ли редактировать перевал?"""
+        return self.status == 'new'
+
+    def get_coords_dict(self):
+        """Координаты в виде словаря"""
+        return {
+            'latitude': self.latitude,
+            'longitude': self.longitude,
+            'height': self.height
+        }
+
+    def get_level_dict(self):
+        """Уровни сложности в виде словаря"""
+        return {
+            'winter': self.winter or '',
+            'summer': self.summer or '',
+            'autumn': self.autumn or '',
+            'spring': self.spring or ''
+        }
+
 
 class PerevalImage(models.Model):
     pereval = models.ForeignKey(PerevalAdded, on_delete=models.CASCADE, related_name='images')
     date_added = models.DateTimeField(auto_now_add=True)
-    img = models.TextField(blank=True, null=True)
+    img = models.TextField(blank=True, null=True)  # Base64 encoded image
     title = models.CharField(max_length=255, blank=True, null=True)
 
     def __str__(self):
-        return f"Изображение {self.title}"
+        return f"Изображение {self.title or 'без названия'} для {self.pereval.title}"

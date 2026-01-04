@@ -1,12 +1,12 @@
 from rest_framework import serializers
 from .models import User, PerevalAdded, PerevalImage
-from datetime import datetime
 
 
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['email', 'phone', 'fam', 'name', 'otc']
+        read_only_fields = ['email', 'phone', 'fam', 'name', 'otc']  # Нельзя менять!
 
     def validate_phone(self, value):
         if not value.replace('+', '').isdigit():
@@ -14,12 +14,31 @@ class UserSerializer(serializers.ModelSerializer):
         return value
 
 
-class ImageSerializer(serializers.Serializer):
-    data = serializers.CharField(required=False, allow_blank=True)
-    title = serializers.CharField(required=False, allow_blank=True)
+class ImageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PerevalImage
+        fields = ['id', 'title', 'img']
+        read_only_fields = ['id']
+
+
+class PerevalDetailSerializer(serializers.ModelSerializer):
+    """Для детального просмотра перевала (GET /submitData/<id>/)"""
+    user = UserSerializer(read_only=True)
+    images = ImageSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = PerevalAdded
+        fields = [
+            'id', 'beauty_title', 'title', 'other_titles', 'connect',
+            'add_time', 'status', 'date_added', 'user', 'latitude',
+            'longitude', 'height', 'winter', 'summer', 'autumn',
+            'spring', 'images', 'raw_data'
+        ]
+        read_only_fields = ['id', 'date_added', 'status', 'user', 'raw_data']
 
 
 class PerevalCreateSerializer(serializers.Serializer):
+    """Для создания перевала (POST /submitData/)"""
     beauty_title = serializers.CharField(required=False, allow_blank=True)
     title = serializers.CharField(required=True)
     other_titles = serializers.CharField(required=False, allow_blank=True)
@@ -84,8 +103,94 @@ class PerevalCreateSerializer(serializers.Serializer):
         for img_data in images_data:
             PerevalImage.objects.create(
                 pereval=pereval,
-                img=img_data.get('data', ''),
+                img=img_data.get('img', ''),
                 title=img_data.get('title', '')
             )
 
         return pereval
+
+
+class PerevalUpdateSerializer(serializers.ModelSerializer):
+    """Для обновления перевала (PATCH /submitData/<id>/)"""
+    coords = serializers.DictField(required=False)
+    level = serializers.DictField(required=False)
+    images = ImageSerializer(many=True, required=False)
+
+    class Meta:
+        model = PerevalAdded
+        fields = [
+            'beauty_title', 'title', 'other_titles', 'connect',
+            'add_time', 'coords', 'level', 'images'
+        ]
+
+    def validate(self, data):
+        # Проверяем, что перевал в статусе "new"
+        instance = self.instance
+        if instance.status != 'new':
+            raise serializers.ValidationError(
+                f"Нельзя редактировать перевал со статусом '{instance.status}'. "
+                f"Редактирование возможно только при статусе 'new'."
+            )
+        return data
+
+    def update(self, instance, validated_data):
+        # Обрабатываем координаты
+        if 'coords' in validated_data:
+            coords = validated_data.pop('coords')
+            instance.latitude = coords.get('latitude', instance.latitude)
+            instance.longitude = coords.get('longitude', instance.longitude)
+            instance.height = coords.get('height', instance.height)
+
+        # Обрабатываем уровни сложности
+        if 'level' in validated_data:
+            level = validated_data.pop('level')
+            instance.winter = level.get('winter', instance.winter)
+            instance.summer = level.get('summer', instance.summer)
+            instance.autumn = level.get('autumn', instance.autumn)
+            instance.spring = level.get('spring', instance.spring)
+
+        # Обрабатываем изображения
+        if 'images' in validated_data:
+            images_data = validated_data.pop('images')
+            # Удаляем старые изображения
+            instance.images.all().delete()
+            # Создаем новые
+            for img_data in images_data:
+                PerevalImage.objects.create(
+                    pereval=instance,
+                    img=img_data.get('img', ''),
+                    title=img_data.get('title', '')
+                )
+
+        # Обновляем raw_data
+        if instance.raw_data:
+            raw_data = instance.raw_data.copy()
+            for key in ['beauty_title', 'title', 'other_titles', 'connect', 'add_time']:
+                if key in validated_data:
+                    raw_data[key] = validated_data[key]
+            if 'coords' in locals():
+                raw_data['coords'] = coords
+            if 'level' in locals():
+                raw_data['level'] = level
+            if 'images' in locals():
+                raw_data['images'] = [
+                    {'title': img.get('title', ''), 'img': img.get('img', '')}
+                    for img in images_data
+                ]
+            instance.raw_data = raw_data
+
+        # Обновляем остальные поля
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        instance.save()
+        return instance
+
+
+class PerevalListSerializer(serializers.ModelSerializer):
+    """Для списка перевалов (GET /submitData/?user__email=<email>)"""
+    user = UserSerializer(read_only=True)
+
+    class Meta:
+        model = PerevalAdded
+        fields = ['id', 'title', 'beauty_title', 'status', 'date_added', 'user']
